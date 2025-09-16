@@ -1,0 +1,1416 @@
+{
+  "name": "Sentinel",
+  "nodes": [
+    {
+      "parameters": {
+        "formTitle": "Technical Support Request",
+        "formDescription": "Technical Assistance Request Form",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Customer Name",
+              "placeholder": "Jane Doe",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Customer Email",
+              "placeholder": "jane@example.com",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Message",
+              "placeholder": "I can’t log into my account since yesterday",
+              "requiredField": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.2,
+      "position": [
+        -3440,
+        -16
+      ],
+      "id": "e4c3b570-0c97-4f87-aa09-bb02123b026d",
+      "name": "On form submission",
+      "webhookId": "000a59e1-91f4-4a54-af2d-99bcc53b463d"
+    },
+    {
+      "parameters": {
+        "model": "z-ai/glm-4.5-air:free",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
+      "typeVersion": 1,
+      "position": [
+        -3104,
+        160
+      ],
+      "id": "342a8435-65ac-48a5-b019-14a8af648a3f",
+      "name": "OpenRouter Chat Model",
+      "credentials": {
+        "openRouterApi": {
+          "id": "LAKIJsZpTSA6cZzG",
+          "name": "OpenRouter account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "72e99022-237a-4ec3-9569-710f0e142031",
+              "leftValue": "={{ $json.low_confidence }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -2592,
+        -16
+      ],
+      "id": "1a960928-6a87-4a9e-9b50-d12533107c44",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "jsCode": "// --- n8n input: array of items ---\nconst itemsArray = $input.all(); // gets all input items\n\n// Extract the json objects from items\nconst inputArray = itemsArray.map(item => item.json);\n\n// Find the emotion object and the ticket object\nconst emotionObj = inputArray.find(obj => obj.emotion !== undefined);\nconst ticketObj = inputArray.find(obj => obj.ticketId !== undefined);\n\n// Merge into one JSON\nconst enrichedTicket = {\n  ticketId: ticketObj.ticketId,\n  customerId: ticketObj.customerId,\n  customerName: ticketObj.customerName,\n  text: ticketObj.text,\n  createdAt: ticketObj.createdAt,\n  emotion: emotionObj.emotion || \"Neutral\",\n  low_confidence: emotionObj.low_confidence || false\n};\n\n// Return as single output\nreturn [{ json: enrichedTicket }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2224,
+        352
+      ],
+      "id": "6d4be163-a2d2-4b29-9829-e32a785810e6",
+      "name": "Code2"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        -2448,
+        352
+      ],
+      "id": "ffff9a0e-99ad-40c8-ac22-fa8ecbda0bc4",
+      "name": "Merge"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get merged ticket+customer object (from Aggregate node)\nconst ticket = $input.first().json;\n\n// Emotion weight mapping\nconst emotionWeights = {\n  angry: -2,\n  frustrated: -1.5,\n  anxious: -1.2,\n  sad: -1,\n  neutral: 0,\n  excited: 2\n};\n\n// Tier multipliers\nconst tierMultipliers = {\n  Platinum: 1.5,\n  Gold: 1.3,\n  Silver: 1.1,\n  Bronze: 1.0\n};\n\nconst minEmotion = -2;\nconst maxEmotion = 2;\n\n// Emotion score\nconst emoWeight = emotionWeights[ticket.emotion?.toLowerCase()] ?? 0;\nconst emotionScore = ((emoWeight - minEmotion) / (maxEmotion - minEmotion)) * 100;\n\n// Lifetime value score (cap at 5000)\nconst cappedLTV = Math.min(ticket.lifetimeValue ?? 0, 5000);\nconst ltvScore = (cappedLTV / 5000) * 100;\n\n// Apply tier multiplier\nconst tierBoost = tierMultipliers[ticket.tier] ?? 1.0;\n\n// Final score\nconst finalScore = ((emotionScore * 0.5) + (ltvScore * 0.5)) * tierBoost;\n\n// Priority + Officer assignment\nlet priority = \"Low\";\nlet officer = \"Junior Officer\";\n\nif (finalScore >= 75) {\n  priority = \"High\";\n  officer = \"Senior Officer\";\n} else if (finalScore >= 60) {\n  priority = \"Medium\";\n  officer = \"Mid-level Officer\";\n}\n\nreturn [\n  {\n    json: {\n      ticketId: $('Code2').first().json.ticketId,\n      customerName: $('Code2').first().json.customerName,\n      customerId: ticket.customerId,\n      text: $('Code2').first().json.text,\n      id: $('Create Escalation Log').first().json.id,\n      emotion : $('Code2').first().json.emotion,\n      priority,\n      assignedOfficer: officer,\n      finalScore: finalScore\n    }\n  }\n];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1808,
+        128
+      ],
+      "id": "2f90f599-711e-4015-80c3-e33125d3cb84",
+      "name": "Customer Value–Based Prioritization"
+    },
+    {
+      "parameters": {
+        "authentication": "airtableOAuth2Api",
+        "operation": "create",
+        "base": {
+          "__rl": true,
+          "value": "appglYMxF6FuZA6TF",
+          "mode": "list",
+          "cachedResultName": "n8n Sentinel Support Workflow",
+          "cachedResultUrl": "https://airtable.com/appglYMxF6FuZA6TF"
+        },
+        "table": {
+          "__rl": true,
+          "value": "tbl2NHrhEFBb8IQ45",
+          "mode": "list",
+          "cachedResultName": "Escalated Logs",
+          "cachedResultUrl": "https://airtable.com/appglYMxF6FuZA6TF/tbl2NHrhEFBb8IQ45"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "customerId": "={{ $('On form submission').item.json['Customer Email'] }}",
+            "customerName": "={{ $('On form submission').item.json['Customer Name'] }}",
+            "Status": "Todo"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "customerId",
+              "displayName": "customerId",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "customerName",
+              "displayName": "customerName",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Assignee",
+              "displayName": "Assignee",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "options",
+              "options": [
+                {
+                  "name": "In progress",
+                  "value": "In progress"
+                },
+                {
+                  "name": "Todo",
+                  "value": "Todo"
+                }
+              ],
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        -2400,
+        112
+      ],
+      "id": "4c0e134e-61f4-4b01-98d6-af51cf4214d0",
+      "name": "Create Escalation Log",
+      "credentials": {
+        "airtableOAuth2Api": {
+          "id": "KR47iFX5w5AppzXo",
+          "name": "Airtable Personal Access Token account 3"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "authentication": "airtableOAuth2Api",
+        "operation": "search",
+        "base": {
+          "__rl": true,
+          "value": "appglYMxF6FuZA6TF",
+          "mode": "list",
+          "cachedResultName": "n8n Sentinel Support Workflow",
+          "cachedResultUrl": "https://airtable.com/appglYMxF6FuZA6TF"
+        },
+        "table": {
+          "__rl": true,
+          "value": "tbluPmM3mQWvWr87s",
+          "mode": "list",
+          "cachedResultName": "Customer Data Store",
+          "cachedResultUrl": "https://airtable.com/appglYMxF6FuZA6TF/tbluPmM3mQWvWr87s"
+        },
+        "filterByFormula": "={{ \"customerName = '\" + $json.fields.customerName + \"'\" }}",
+        "returnAll": false,
+        "limit": 5,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        -2224,
+        112
+      ],
+      "id": "b308d53a-9cfe-49bf-9a99-8631382ad9e2",
+      "name": "Search Customer Data",
+      "credentials": {
+        "airtableOAuth2Api": {
+          "id": "KR47iFX5w5AppzXo",
+          "name": "Airtable Personal Access Token account 3"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "function stripHtml(html) {\n  if (!html) return '';\n  return html.replace(/<[^>]*>?/gm, '');\n}\n\nconst raw = $json;\n\nlet normalized = {\n  ticketId: raw.id || Date.now().toString(),\n  customerId: null,\n  customerName: null,\n  text: null,\n  subject: null,\n  channel: null,\n  createdAt: new Date().toISOString()\n};\n\n// --- Handle Form Submission ---\nif (raw[\"Customer Email\"] && raw[\"Message\"]) {\n  normalized.customerId = raw[\"Customer Email\"];\n  normalized.customerName = raw[\"Customer Name\"] || raw[\"Customer Email\"];\n  normalized.text = stripHtml(raw[\"Message\"]);\n  normalized.subject = \"Form Support Request\";\n  normalized.channel = \"form\";\n  normalized.createdAt = raw.submittedAt || normalized.createdAt;\n\n// --- Handle Email Submission ---\n} else if (raw.From || raw.snippet || raw.Subject) {\n  normalized.subject = raw.Subject || \"No Subject\";\n  normalized.text = stripHtml(raw.snippet || \"\");\n  normalized.channel = \"email\";\n\n  if (raw.From) {\n    const match = raw.From.match(/(.*)<(.*)>/);\n    if (match) {\n      normalized.customerName = match[1].trim();\n      normalized.customerId = match[2].trim();\n    } else {\n      normalized.customerName = raw.From;\n      normalized.customerId = raw.From;\n    }\n  }\n\n  if (raw.internalDate) {\n    normalized.createdAt = new Date(parseInt(raw.internalDate)).toISOString();\n  }\n}\n\n// --- Ensure text exists ---\nif (!normalized.text || normalized.text.trim() === \"\") {\n  normalized.text = \"No message content found.\";\n}\n\n// --- Truncate for AI ---\nif (normalized.text.length > 500) {\n  normalized.text = normalized.text.substring(0, 500);\n}\n\nreturn [{ json: normalized }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3248,
+        -16
+      ],
+      "id": "436be220-184d-489b-ae9e-3305010d8c26",
+      "name": "Normalize Ticket entry"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You are a classification assistant. Given a single customer support message {{ $json.text }}, return a valid JSON object (no extra text) with:\n\nemotion: one of Confused, Frustrated, Angry, Anxious, Sad, Neutral, Excited\n\nconfidence: number from 0.0 to 1.0\nExample: {\"emotion\":\"Angry\",\"confidence\":0.92}\nClassify tone whether direct complaint, exasperation, sarcasm, or polite confusion. Use confidence 0.0-1.0 and keep it concise. Temperature 0.",
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.7,
+      "position": [
+        -3056,
+        -16
+      ],
+      "id": "f35cda1a-e226-4035-a565-abfcb6ed70b7",
+      "name": "Emotion & Sentiment Classification"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Input: AI node output\nlet aiOutput = $json.text; // AI result is inside \"text\"\n\n// Prepare normalized object\nlet normalizedEmotion = {\n  emotion: \"Neutral\",\n  explanation: \"\",\n  low_confidence: false\n};\n\ntry {\n  // Remove markdown code fences if present\n  let cleaned = aiOutput.replace(/```json|```/g, \"\").trim();\n\n  // Parse cleaned JSON\n  let parsed = JSON.parse(cleaned);\n\n  // Extract confidence (default = 1.0 if not provided)\n  let confidence = parsed.confidence !== undefined ? parsed.confidence : 1.0;\n\n  // Validate confidence and emotion\n  if (parsed.emotion && confidence >= 0.6) {\n    normalizedEmotion.emotion = parsed.emotion;\n    normalizedEmotion.explanation = parsed.explanation || \"\";\n  } else {\n    normalizedEmotion.low_confidence = true;\n  }\n\n} catch (err) {\n  // Parsing failed → fallback\n  normalizedEmotion.low_confidence = true;\n}\n\n// Output for next nodes\nreturn [{ json: normalizedEmotion }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2768,
+        -16
+      ],
+      "id": "224d2f76-fc55-49f4-a4a2-8b0aafd236b7",
+      "name": "Emotion Confidence Scoring"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        -2032,
+        128
+      ],
+      "id": "e15accf0-c71d-4ff0-b562-ff8bca602fde",
+      "name": "Merge1"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "1IGNYYLHAhI8NqvaXbAX7Bey9OWmqoK_x3bG59Eg64nA",
+          "mode": "list",
+          "cachedResultName": "n8n-- All Request Logs-- Sentinel Support",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1IGNYYLHAhI8NqvaXbAX7Bey9OWmqoK_x3bG59Eg64nA/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Sheet1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1IGNYYLHAhI8NqvaXbAX7Bey9OWmqoK_x3bG59Eg64nA/edit#gid=0"
+        },
+        "options": {
+          "dataLocationOnSheet": {
+            "values": {
+              "rangeDefinition": "detectAutomatically"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        -2208,
+        -368
+      ],
+      "id": "0d31a14f-6c0f-4fbf-b39c-8dfef7b8dc68",
+      "name": "Get row(s) in sheet",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "OZ8l2IX8lQkBE3NF",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "dd6bc5af-ec10-4b86-b9a1-78e3e39b6a00",
+              "leftValue": "={{ $json.priority }}",
+              "rightValue": "High",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            },
+            {
+              "id": "2d3f2c36-c68a-4386-85fe-2c879a7aeb54",
+              "leftValue": "={{ $json.priority }}",
+              "rightValue": "Medium",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -1600,
+        128
+      ],
+      "id": "ed070b93-9e9e-4b12-882c-994de509e0bc",
+      "name": "If1"
+    },
+    {
+      "parameters": {
+        "options": {
+          "temperature": 0.3
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatCohere",
+      "typeVersion": 1,
+      "position": [
+        -992,
+        288
+      ],
+      "id": "9f7b1b4a-f70d-46d2-b99a-801edc100a2a",
+      "name": "Cohere Chat Model",
+      "credentials": {
+        "cohereApi": {
+          "id": "00TOar5sNxVxz354",
+          "name": "CohereApi account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=System: You are a friendly support agent that writes brief empathetic replies. Keep message <= 140 words, polite and specific. Do NOT include internal notes or JSON.\n\nUser: Generate a reply for customer {{ $json.customerName }} regarding ticket {{ $json.ticketId }}. The customer said: \"{{ $json.text }}\". We have marked this ticket {{ $json.priority }} and assigned to {{ $json.assignedOfficer }}. Include 2 lines: 1) acknowledgement + empathy, 2) next step and expected timeframe. Sign off with the company name \"Sentinel\".\n\nReturn only the reply text.\n",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2.2,
+      "position": [
+        -1024,
+        112
+      ],
+      "id": "9dd81050-a334-4981-aec2-6d8ab17c8a6e",
+      "name": "Empathetic Auto-Responder (de-escalation)"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        -1520,
+        -272
+      ],
+      "id": "186764a5-b5e5-411e-8864-d031a4ad14d0",
+      "name": "Google Gemini Chat Model",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "F5LhpK3KNv0UQi4i",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You are an AI agent acting as a product engineer assistant. You have received a JSON payload containing customer reports, complaints, or service issues, along with their embedding vectors for semantic similarity analysis. Each entry in the JSON contains:\n\n{\n  \"report\": \"<original report or complaint text>\",\n  \"embedding\": [<embedding vector>]\n}\n\nYour task is to:\n\n1. Group reports that are semantically similar using the embeddings. Similar embeddings indicate reports that likely stem from the same defect or underlying product/service issue.\n2. Identify and summarize the main **defects or problems** in the product or service.\n3. For each defect, provide:\n   - A concise **title** describing the defect.\n   - The **list of affected reports**.\n   - A **summary of the defect** in clear, actionable language.\n   - A **possible root cause** based on patterns in the reports.\n   - **Recommended next steps** for investigation or resolution.\n4. Highlight defects that occur frequently or impact critical functionality as **high-priority**.\n\nReturn the output as a plain text like this:\n\nDefect Title: short descriptive title\nReports: report 1, report 2, ...\nSummary: human-readable explanation of the defect\nPossible Root Cause: likely technical or operational cause\nRecommendation: recommended next steps or solution\nPriority: high / medium / low\n...\n\nFocus on helping the product engineering team track, analyze, and resolve defects efficiently. Preserve the original report text, and make the summary concise, actionable, and structured.\n\n---\nJSON: {{ $json.data }}\n",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2.2,
+      "position": [
+        -1536,
+        -432
+      ],
+      "id": "e2bd8e35-16ae-43b3-a160-f30b6d9e5977",
+      "name": "Reporting & Insights"
+    },
+    {
+      "parameters": {
+        "jsCode": "return items.map(item => {\n  // Grab the AI output field (adjust \"output\" to match your node)\n  const rawText = $input.first().json.output || \"\";\n\n  // Basic cleanup — trim spaces and normalize line breaks\n  const cleanedText = rawText\n    .trim()\n    .replace(/\\n{2,}/g, \"<br><br>\") // double line breaks → paragraph spacing\n    .replace(/\\n/g, \"<br>\");        // single line breaks → HTML line breaks\n\n  // Wrap in HTML for Gmail\n  const emailHtml = `\n    <div style=\"font-family: Arial, sans-serif; line-height: 1.6;\">\n      <p>${cleanedText}</p>\n      <hr>\n      <p style=\"font-size: 12px; color: #666;\">\n        Generated automatically by n8n AI Agent\n      </p>\n    </div>\n  `;\n\n  return {\n    json: {\n      ai_raw: rawText,\n      email_html: emailHtml\n    }\n  };\n});\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -720,
+        112
+      ],
+      "id": "1b6d5d7a-ac3b-4995-9063-655cdc969f9e",
+      "name": "Convert output to HTML"
+    },
+    {
+      "parameters": {
+        "authentication": "airtableOAuth2Api",
+        "operation": "create",
+        "base": {
+          "__rl": true,
+          "value": "appglYMxF6FuZA6TF",
+          "mode": "list",
+          "cachedResultName": "n8n Sentinel Support Workflow",
+          "cachedResultUrl": "https://airtable.com/appglYMxF6FuZA6TF"
+        },
+        "table": {
+          "__rl": true,
+          "value": "tblmBXU7C8tG9KmbB",
+          "mode": "list",
+          "cachedResultName": "Request Logs",
+          "cachedResultUrl": "https://airtable.com/appglYMxF6FuZA6TF/tblmBXU7C8tG9KmbB"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "ticketId": "={{ $('Normalize Ticket entry').item.json.ticketId }}",
+            "customerId": "={{ $('Normalize Ticket entry').item.json.customerId }}",
+            "text": "={{ $('Normalize Ticket entry').item.json.text }}",
+            "timestamp": "={{ $('Normalize Ticket entry').item.json.createdAt }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "ticketId",
+              "displayName": "ticketId",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "customerId",
+              "displayName": "customerId",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "text",
+              "displayName": "text",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "emotion",
+              "displayName": "emotion",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "options",
+              "options": [
+                {
+                  "name": "Neutral",
+                  "value": "Neutral"
+                },
+                {
+                  "name": "Escalated",
+                  "value": "Escalated"
+                }
+              ],
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "timestamp",
+              "displayName": "timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Created",
+              "displayName": "Created",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": true,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        -2368,
+        -160
+      ],
+      "id": "54c3638b-f5be-46da-aeb4-804d2a4aea64",
+      "name": "Error Handling Log \"Neutral\", Conf<0.6",
+      "credentials": {
+        "airtableOAuth2Api": {
+          "id": "KR47iFX5w5AppzXo",
+          "name": "Airtable Personal Access Token account 3"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Function node: Parse one big AI output into multiple defect cards in styled HTML\n\nfunction escapeHtml(s) {\n  return String(s || '')\n    .replace(/&/g, '&amp;')\n    .replace(/</g, '&lt;')\n    .replace(/>/g, '&gt;')\n    .replace(/\\n/g, '<br>');\n}\n\nfunction parseDefects(raw) {\n  if (typeof raw !== 'string') return [];\n\n  // Split at \"Defect Title:\" markers\n  const blocks = raw.split(/(?=Defect Title:)/g).map(b => b.trim()).filter(Boolean);\n  const results = [];\n\n  for (const block of blocks) {\n    const fields = {\n      title: '',\n      reports: [],\n      summary: '',\n      root_cause: '',\n      recommendation: '',\n      priority: 'low'\n    };\n\n    // Extract fields in fixed order\n    const titleMatch = block.match(/Defect Title:\\s*(.+)/i);\n    if (titleMatch) fields.title = titleMatch[1].trim();\n\n    const reportsMatch = block.match(/Reports:\\s*([\\s\\S]*?)(?=Summary:|Possible Root Cause:|Recommendation:|Priority:|$)/i);\n    if (reportsMatch) {\n      fields.reports = reportsMatch[1]\n        .split(/[-•]\\s*/).map(r => r.trim()).filter(Boolean);\n    }\n\n    const summaryMatch = block.match(/Summary:\\s*([\\s\\S]*?)(?=Possible Root Cause:|Recommendation:|Priority:|$)/i);\n    if (summaryMatch) fields.summary = summaryMatch[1].trim();\n\n    const rootMatch = block.match(/Possible Root Cause:\\s*([\\s\\S]*?)(?=Recommendation:|Priority:|$)/i);\n    if (rootMatch) fields.root_cause = rootMatch[1].trim();\n\n    const recMatch = block.match(/Recommendation:\\s*([\\s\\S]*?)(?=Priority:|$)/i);\n    if (recMatch) fields.recommendation = recMatch[1].trim();\n\n    const prioMatch = block.match(/Priority:\\s*(.+)/i);\n    if (prioMatch) fields.priority = prioMatch[1].trim().toLowerCase();\n\n    if (!['high','medium','low'].includes(fields.priority)) fields.priority = 'low';\n    if (!fields.title) fields.title = '(Untitled Defect)';\n\n    results.push(fields);\n  }\n\n  return results;\n}\n\nfunction renderHTML(defects) {\n  const css = `\n  <style>\n    body{ font-family: Inter, system-ui, sans-serif; background:#0f172a; color:#e5e7eb; padding:24px; }\n    .wrap{ max-width:900px; margin:0 auto; }\n    .hdr{ font-size:24px; font-weight:700; margin-bottom:16px; display:flex; align-items:center; gap:10px; }\n    .hdr .dot{ width:8px; height:8px; border-radius:50%; background:#22c55e; display:inline-block; }\n    .card{ background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.08); border-radius:16px; padding:18px 20px; margin-bottom:16px; }\n    .title{ font-size:18px; font-weight:700; margin-bottom:6px; }\n    .row{ margin:6px 0; }\n    .label{ color:#94a3b8; font-weight:600; }\n    .pill{ display:inline-block; padding:4px 10px; border-radius:999px; font-size:12px; font-weight:700; }\n    .pill.high{ color:#ef4444; border:1px solid rgba(239,68,68,0.45); }\n    .pill.medium{ color:#f59e0b; border:1px solid rgba(245,158,11,0.45); }\n    .pill.low{ color:#3b82f6; border:1px solid rgba(59,130,246,0.45); }\n    .reports .tag{ display:inline-block; background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.08); padding:4px 8px; border-radius:10px; margin:2px 6px 0 0; font-size:12px; }\n  </style>`;\n\n  const bodyTop = `<div class=\"wrap\"><div class=\"hdr\"><span class=\"dot\"></span>Defect Summaries</div>`;\n  const cards = defects.map(d => {\n    const prClass = d.priority === 'high' ? 'high' : d.priority === 'medium' ? 'medium' : 'low';\n    const reports = d.reports.length\n      ? d.reports.map(r => `<span class=\"tag\">${escapeHtml(r)}</span>`).join('')\n      : '<span class=\"tag\">No reports</span>';\n    return `\n      <div class=\"card\">\n        <div class=\"title\">${escapeHtml(d.title)}</div>\n        <div class=\"row\"><span class=\"label\">Reports:</span><div class=\"reports\">${reports}</div></div>\n        <div class=\"row\"><span class=\"label\">Summary:</span> ${escapeHtml(d.summary || '—')}</div>\n        <div class=\"row\"><span class=\"label\">Possible Root Cause:</span> ${escapeHtml(d.root_cause || '—')}</div>\n        <div class=\"row\"><span class=\"label\">Recommendation:</span> ${escapeHtml(d.recommendation || '—')}</div>\n        <div class=\"row\"><span class=\"label\">Priority:</span> <span class=\"pill ${prClass}\">${d.priority.toUpperCase()}</span></div>\n      </div>`;\n  }).join('\\n');\n\n  return `<!DOCTYPE html><html><head><meta charset=\"utf-8\">${css}</head><body>${bodyTop}${cards}</div></body></html>`;\n}\n\n// --- MAIN ---\nlet allDefects = [];\nfor (const item of $input.all()) {\n  const src = item.json?.output ?? item.json?.text ?? item.json?.content ?? item.json?.result ?? '';\n  const raw = typeof src === 'string' ? src : JSON.stringify(src);\n  allDefects.push(...parseDefects(raw));\n}\n\nconst html = renderHTML(allDefects);\nreturn [{ json: { html } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1232,
+        -432
+      ],
+      "id": "59ca4621-18c2-4b2e-86d0-eba2296e09da",
+      "name": "Convert output to HTML1"
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $('Customer Value–Based Prioritization').item.json.customerId }}",
+        "subject": "Ticket Recieved",
+        "message": "=Hi  {{ $('Customer Value–Based Prioritization').item.json.customerName }}, \n\nThank you for reaching out to us. We apologize for the inconvenience you might be experiencing.\n\nThe article in the link below would be useful in resolving your issue.\n\nFAQ: {{ $json.url }}\n\nWarm Regard,\nSentinel",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        -1024,
+        432
+      ],
+      "id": "6398c418-1fcc-4bb7-be36-e48639db43a1",
+      "name": "Send a message2",
+      "webhookId": "906bc33c-6800-46d7-97df-e36c9bef3b02",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "25YcJlzbYMYUFZsJ",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "EMOTION AI\n\nUses Sentiment Analysis on every Request",
+        "height": 656,
+        "width": 496,
+        "color": 5
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -3136,
+        -288
+      ],
+      "typeVersion": 1,
+      "id": "b8338366-dfc5-460a-b8a7-cdde49a9ffee",
+      "name": "Sticky Note"
+    },
+    {
+      "parameters": {
+        "content": "Root Cause Auto-Clustering (embeddings + clustering)\n\nPurpose: Detect repeated issues across tickets quickly and notify Product/Engineering.",
+        "height": 352,
+        "width": 464
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -2064,
+        -544
+      ],
+      "typeVersion": 1,
+      "id": "8aa92cda-bcc3-4eeb-9983-5de451dd5c7c",
+      "name": "Sticky Note1"
+    },
+    {
+      "parameters": {
+        "content": "Reporting & Insights",
+        "height": 432,
+        "width": 768
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -1584,
+        -544
+      ],
+      "typeVersion": 1,
+      "id": "91f42675-870f-43f1-a034-fca2c2e929d2",
+      "name": "Sticky Note2"
+    },
+    {
+      "parameters": {
+        "content": "Customer Value Based Prioritization:\n\nPurpose: Combine emotion with customer value (from CRM) to decide priority & assignee.",
+        "height": 528,
+        "width": 288,
+        "color": 4
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -1888,
+        -192
+      ],
+      "typeVersion": 1,
+      "id": "0912ef92-30b3-4802-a1ce-0ec3adf1ab80",
+      "name": "Sticky Note3"
+    },
+    {
+      "parameters": {
+        "content": "AI Agent: Empathetic Auto-Responder (de-escalation):\n\nPurpose: Immediately reply with an empathetic, human-like message while the ticket is being processed.",
+        "height": 528,
+        "width": 832
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -1056,
+        -112
+      ],
+      "typeVersion": 1,
+      "id": "ace9e6a7-fe4c-47dd-b9fe-5061a860f389",
+      "name": "Sticky Note4"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.mistral.ai/v1/embeddings",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer 9dhaBqJBg1ZS5K0HGI2OzowhuqzGiIau"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n    \"model\": \"mistral-embed\",\n    \"input\": [\n      \"Email not syncing\",\n      \"Cannot access network drive\",\n      \"Printer not working\",\n      \"Forgot password\",\n      \"Software installation request\",\n      \"I am extremely frustrated! My laptop is overheating, and this is completely unacceptable, especially since I have an important project deadline tonight at 10pm. This problem is preventing me from working and is causing unnecessary stress. I expect immediate action to resolve this issue. Waiting any longer is not an option — this is affecting my productivity and deadlines. Please prioritize this request and provide a solution without delay.\",\n      \"I have issues with my laptop. I don't want this setback right now, I don't want to miss another deadline\",\n      \"How do I turn on the hotspot\"\n    ]\n  }\n",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -1776,
+        -368
+      ],
+      "id": "550ad4d3-0bd4-405e-aac7-41b128d614d5",
+      "name": "Embedding and Clustering"
+    },
+    {
+      "parameters": {
+        "jsCode": "const rows = $input.all().map(i => i.json);\n\nconst requestBody = {\n  model: \"mistral-embed\",\n  input: rows.map(r => r.RequestLogs)\n};\n\nreturn requestBody;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2000,
+        -368
+      ],
+      "id": "eb1aa35d-b107-43f9-9640-b30edeaaa00b",
+      "name": "Prepare Data for Clustering: RequestLogs"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1IGNYYLHAhI8NqvaXbAX7Bey9OWmqoK_x3bG59Eg64nA",
+          "mode": "list",
+          "cachedResultName": "n8n-- All Request Logs-- Sentinel Support",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1IGNYYLHAhI8NqvaXbAX7Bey9OWmqoK_x3bG59Eg64nA/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Sheet1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1IGNYYLHAhI8NqvaXbAX7Bey9OWmqoK_x3bG59Eg64nA/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "ticketid": "={{ $('Normalize Ticket entry').item.json.ticketId }}",
+            "customerId": "={{ $('Normalize Ticket entry').item.json.customerId }}",
+            "customerName": "={{ $('Normalize Ticket entry').item.json.customerName }}",
+            "RequestLogs": "={{ $('Normalize Ticket entry').item.json.text }}",
+            "emotion": "={{ $json.emotion }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "ticketid",
+              "displayName": "ticketid",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "customerId",
+              "displayName": "customerId",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "customerName",
+              "displayName": "customerName",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "emotion",
+              "displayName": "emotion",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "RequestLogs",
+              "displayName": "RequestLogs",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        -2448,
+        -368
+      ],
+      "id": "e0f90ad1-f78b-4d95-ab76-2e52d86cb28b",
+      "name": "Add Request for Analysis",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "OZ8l2IX8lQkBE3NF",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "databasePage",
+        "operation": "get",
+        "pageId": {
+          "__rl": true,
+          "value": "https://www.notion.so/FAQ-2576b76f7b5a8015a2e4fe5202cea577?source=copy_link",
+          "mode": "url"
+        }
+      },
+      "type": "n8n-nodes-base.notion",
+      "typeVersion": 2.2,
+      "position": [
+        -1232,
+        432
+      ],
+      "id": "86574837-e44a-412f-884a-cbd2c35ce861",
+      "name": "Get FAQ page",
+      "credentials": {
+        "notionApi": {
+          "id": "UWGGwY7TdZBYiqZr",
+          "name": "Notion account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "C09B2HC3HA8",
+          "mode": "list",
+          "cachedResultName": "high-alert-escalations"
+        },
+        "text": "=:rotating_light: *Urgent ticket* — Ticket {{ $json.ticketId }} | {{ $json.customerId }} | Emotion: {{ $json.emotion }} | Priority: {{ $json.priority }} Summary: \"{{ $json.text }}\" Assignee: {{ $json.assignedOfficer }}",
+        "otherOptions": {}
+      },
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        -1296,
+        256
+      ],
+      "id": "346a285d-e2f0-400b-84a4-58c94f60e162",
+      "name": "Send message to Team",
+      "webhookId": "0d75fce9-728e-466f-9e87-a6d49c47e451",
+      "credentials": {
+        "slackOAuth2Api": {
+          "id": "CcdAnzJhgDq63xgE",
+          "name": "Slack account 3"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "authentication": "airtableOAuth2Api",
+        "operation": "update",
+        "base": {
+          "__rl": true,
+          "value": "appglYMxF6FuZA6TF",
+          "mode": "list",
+          "cachedResultName": "n8n Sentinel Support Workflow",
+          "cachedResultUrl": "https://airtable.com/appglYMxF6FuZA6TF"
+        },
+        "table": {
+          "__rl": true,
+          "value": "tbl2NHrhEFBb8IQ45",
+          "mode": "list",
+          "cachedResultName": "Escalated Logs",
+          "cachedResultUrl": "https://airtable.com/appglYMxF6FuZA6TF/tbl2NHrhEFBb8IQ45"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "id": "={{ $json.id }}",
+            "Assignee": "={{ $json.assignedOfficer }}",
+            "Status": "In progress"
+          },
+          "matchingColumns": [
+            "id"
+          ],
+          "schema": [
+            {
+              "id": "id",
+              "displayName": "id",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": true,
+              "removed": false
+            },
+            {
+              "id": "customerId",
+              "displayName": "customerId",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "customerName",
+              "displayName": "customerName",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Assignee",
+              "displayName": "Assignee",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "options",
+              "options": [
+                {
+                  "name": "In progress",
+                  "value": "In progress"
+                },
+                {
+                  "name": "Todo",
+                  "value": "Todo"
+                }
+              ],
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        -1296,
+        -64
+      ],
+      "id": "125fbad5-a652-46ec-a226-576befbc1178",
+      "name": "Update Record + Assignee",
+      "credentials": {
+        "airtableOAuth2Api": {
+          "id": "KR47iFX5w5AppzXo",
+          "name": "Airtable Personal Access Token account 3"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $('Customer Value–Based Prioritization').item.json.customerId }}",
+        "subject": "Ticket Received",
+        "message": "={{ $json.email_html }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        -528,
+        112
+      ],
+      "id": "3bb557df-0ffa-4aa6-b4f5-3f6c4a7e6a99",
+      "name": "Send a Message to the Customer",
+      "webhookId": "abaf7af3-b9e9-41af-8864-c7d413223ded",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "25YcJlzbYMYUFZsJ",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "=cartoonwise.solomon81@gmail.com",
+        "subject": "Root Cause Analysis",
+        "message": "={{ $json.html }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        -992,
+        -432
+      ],
+      "id": "377d4a6e-58bf-4069-813a-a963f1b08ad6",
+      "name": "Send Technical Report to Lead Engineer",
+      "webhookId": "abaf7af3-b9e9-41af-8864-c7d413223ded",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "25YcJlzbYMYUFZsJ",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "pinData": {
+    "On form submission": [
+      {
+        "json": {
+          "Customer Name": "Alard Mcettrick",
+          "Customer Email": "cartoonwise.solomon81@gmail.com",
+          "Message": "I cannot turn on my pc",
+          "submittedAt": "2025-08-20T23:54:58.537+01:00",
+          "formMode": "test"
+        }
+      }
+    ]
+  },
+  "connections": {
+    "On form submission": {
+      "main": [
+        [
+          {
+            "node": "Normalize Ticket entry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenRouter Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Emotion & Sentiment Classification",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "Error Handling Log \"Neutral\", Conf<0.6",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Create Escalation Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code2": {
+      "main": [
+        [
+          {
+            "node": "Merge1",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "Code2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Customer Value–Based Prioritization": {
+      "main": [
+        [
+          {
+            "node": "If1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Escalation Log": {
+      "main": [
+        [
+          {
+            "node": "Search Customer Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search Customer Data": {
+      "main": [
+        [
+          {
+            "node": "Merge1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Ticket entry": {
+      "main": [
+        [
+          {
+            "node": "Emotion & Sentiment Classification",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Emotion & Sentiment Classification": {
+      "main": [
+        [
+          {
+            "node": "Emotion Confidence Scoring",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Emotion Confidence Scoring": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Add Request for Analysis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge1": {
+      "main": [
+        [
+          {
+            "node": "Customer Value–Based Prioritization",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get row(s) in sheet": {
+      "main": [
+        [
+          {
+            "node": "Prepare Data for Clustering: RequestLogs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cohere Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Empathetic Auto-Responder (de-escalation)",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Empathetic Auto-Responder (de-escalation)": {
+      "main": [
+        [
+          {
+            "node": "Convert output to HTML",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Reporting & Insights",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reporting & Insights": {
+      "main": [
+        [
+          {
+            "node": "Convert output to HTML1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If1": {
+      "main": [
+        [
+          {
+            "node": "Empathetic Auto-Responder (de-escalation)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send message to Team",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Update Record + Assignee",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Get FAQ page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Convert output to HTML": {
+      "main": [
+        [
+          {
+            "node": "Send a Message to the Customer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Convert output to HTML1": {
+      "main": [
+        [
+          {
+            "node": "Send Technical Report to Lead Engineer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embedding and Clustering": {
+      "main": [
+        [
+          {
+            "node": "Reporting & Insights",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Data for Clustering: RequestLogs": {
+      "main": [
+        [
+          {
+            "node": "Embedding and Clustering",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add Request for Analysis": {
+      "main": [
+        [
+          {
+            "node": "Get row(s) in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get FAQ page": {
+      "main": [
+        [
+          {
+            "node": "Send a message2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Record + Assignee": {
+      "main": [
+        []
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "36f90672-ae28-4811-9d70-b193a655ada5",
+  "meta": {
+    "templateId": "1954",
+    "templateCredsSetupCompleted": true,
+    "instanceId": "499415c0a743ff61efbc4429e0964c3dc3e55082b404d81837b6c722d67e3bc5"
+  },
+  "id": "tIZYb0YGz15oKWwS",
+  "tags": []
+}
